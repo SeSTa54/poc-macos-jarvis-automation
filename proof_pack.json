@@ -1,0 +1,13 @@
+{
+  "repo_name": "poc-macos-jarvis-automation",
+  "local_path": "/Users/erdemakdag/.gemini/antigravity/scratch/freelance-os/poc_studio/projects/19-macos-jarvis-automation",
+  "github_url": "https://github.com/SeSTa54/poc-macos-jarvis-automation",
+  "publish_status": "published_github",
+  "tests_passed": true,
+  "secret_scan_passed": true,
+  "demo_excerpt": "{\n  \"poc\": \"macos-jarvis-automation\",\n  \"dry_run\": true,\n  \"side_effects_executed\": 0,\n  \"dispatched\": [\n    {\n      \"ok\": true,\n      \"intent\": \"open_app\",\n      \"requires_confirmation\": false,\n      \"executed\": false,\n      \"applescript\": \"tell application \\\"Notes\\\" to activate\",\n      \"plan\": {\n        \"app\": \"Notes\",\n        \"dry_run\": true\n      },\n      \"errors\": []\n    },\n    {\n      \"ok\": true,\n      \"intent\": \"open_url\",\n      \"requires_confirmation\": false,\n      \"executed\": false,\n      \"applescript\": \"open location \\\"https://example.com/dashboard\\\"\",\n      \"plan\": {\n        \"url\": ",
+  "loom_script_path": "/Users/erdemakdag/.gemini/antigravity/scratch/freelance-os/poc_studio/projects/19-macos-jarvis-automation/LOOM_SCRIPT.md",
+  "preview_html_path": "/Users/erdemakdag/.gemini/antigravity/scratch/freelance-os/poc_studio/projects/19-macos-jarvis-automation/DEMO_PREVIEW.html",
+  "proposal_proof_snippet": "I built a small runnable POC repo for this brief (https://github.com/SeSTa54/poc-macos-jarvis-automation) demonstrating the core slice with passing unit tests and sample output — happy to walk through the 45-second demo and adapt Milestone 1 to your real API/data.",
+  "generated_at": "2026-12-26T18:18:42+00:00"
+}
