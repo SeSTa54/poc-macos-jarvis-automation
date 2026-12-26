@@ -1,101 +1,214 @@
-"""Runnable vertical-slice AI Agent / MCP tool-router POC (Python 3.9+ stdlib)."""
+"""Runnable macOS Jarvis Automation & Safety-Gated Dispatcher POC (Python 3.9+ stdlib).
+
+Demonstrates a 25–35% vertical slice:
+- Allowlisted intent routing (open_app, open_url, draft_email, organize_folder)
+- Safe AppleScript generation with proper string escaping (no shell injection)
+- Human-confirmation gate before sending emails/messages or moving files
+- Dry-run execution trace returning structured JSON (zero side effects in demo/tests)
+"""
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+ALLOWED_APPS = ("Safari", "Mail", "Notes", "Finder", "Calendar", "Visual Studio Code", "Terminal")
+
+CATEGORY_MAP: Dict[str, str] = {
+    ".pdf": "Documents",
+    ".docx": "Documents",
+    ".txt": "Documents",
+    ".csv": "Spreadsheets",
+    ".xlsx": "Spreadsheets",
+    ".png": "Images",
+    ".jpg": "Images",
+    ".jpeg": "Images",
+    ".zip": "Archives",
+}
+
+
+def _escape_applescript(value: str) -> str:
+    return (value or "").replace("\\", "\\\\").replace('"', '\\"')
+
 
 @dataclass
-class BudgetGuard:
-    """Hard call cap preventing runaway LLM/tool API costs."""
-
-    max_calls: int = 5
-    used_calls: int = 0
-
-    def consume(self) -> None:
-        if self.used_calls >= self.max_calls:
-            raise RuntimeError("Daily budget cap reached (%d calls)." % self.max_calls)
-        self.used_calls += 1
-
-
-@dataclass
-class AgentResult:
+class DispatchResult:
     ok: bool
-    tool_used: str
-    output: Dict[str, Any]
-    budget_used: int
+    intent: str
+    requires_confirmation: bool
+    executed: bool
+    applescript: str
+    plan: Dict[str, Any]
     errors: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "ok": self.ok,
-            "tool_used": self.tool_used,
-            "output": self.output,
-            "budget_used": self.budget_used,
+            "intent": self.intent,
+            "requires_confirmation": self.requires_confirmation,
+            "executed": self.executed,
+            "applescript": self.applescript,
+            "plan": self.plan,
             "errors": self.errors,
         }
 
 
-def validate_request(payload: Dict[str, Any]) -> List[str]:
-    """Validate inbound agent request schema strictly before invoking any tool."""
-    errors: List[str] = []
-    if not isinstance(payload, dict):
-        return ["Payload must be a JSON object."]
-    task = str(payload.get("task") or "").strip()
-    if not task:
-        errors.append("Missing required non-empty field: 'task'.")
-    action = str(payload.get("action") or "").strip()
-    if action not in ("summarize", "extract_fields", "route_ticket"):
-        errors.append("Unsupported 'action'. Allowed: summarize, extract_fields, route_ticket.")
-    return errors
+def plan_folder_organization(filenames: List[str]) -> Dict[str, List[str]]:
+    """Classify sample filenames into target folders safely without touching disk."""
+    buckets: Dict[str, List[str]] = {}
+    for name in filenames:
+        clean = str(name or "").strip()
+        if not clean or "/" in clean or ".." in clean:
+            continue
+        dot = clean.rfind(".")
+        ext = clean[dot:].lower() if dot != -1 else ""
+        folder = CATEGORY_MAP.get(ext, "Other")
+        buckets.setdefault(folder, []).append(clean)
+    return buckets
 
 
-def run_agent_slice(payload: Dict[str, Any], guard: BudgetGuard) -> AgentResult:
-    """Execute one deterministic synthetic tool call with schema + budget guards."""
-    errors = validate_request(payload)
-    if errors:
-        return AgentResult(
-            ok=False,
-            tool_used="schema_validator",
-            output={},
-            budget_used=guard.used_calls,
-            errors=errors,
+def dispatch_command(command: Dict[str, Any], dry_run: bool = True) -> DispatchResult:
+    """Validate and translate a structured Jarvis command into safe macOS AppleScript."""
+    intent = str(command.get("intent") or "").strip()
+
+    if intent == "open_app":
+        app = str(command.get("app") or "").strip()
+        if app not in ALLOWED_APPS:
+            return DispatchResult(
+                ok=False,
+                intent=intent,
+                requires_confirmation=False,
+                executed=False,
+                applescript="",
+                plan={},
+                errors=["App '%s' is not in the allowlist." % app],
+            )
+        script = 'tell application "%s" to activate' % _escape_applescript(app)
+        return DispatchResult(
+            ok=True,
+            intent=intent,
+            requires_confirmation=False,
+            executed=False if dry_run else True,
+            applescript=script,
+            plan={"app": app, "dry_run": dry_run},
         )
 
-    guard.consume()
-    action = payload["action"]
-    task = payload["task"].strip()
+    if intent == "open_url":
+        url = str(command.get("url") or "").strip()
+        if not re.match(r"^https://[A-Za-z0-9.\-]+(?:/.*)?$", url):
+            return DispatchResult(
+                ok=False,
+                intent=intent,
+                requires_confirmation=False,
+                executed=False,
+                applescript="",
+                plan={},
+                errors=["Only valid https:// URLs are permitted."],
+            )
+        script = 'open location "%s"' % _escape_applescript(url)
+        return DispatchResult(
+            ok=True,
+            intent=intent,
+            requires_confirmation=False,
+            executed=False if dry_run else True,
+            applescript=script,
+            plan={"url": url, "dry_run": dry_run},
+        )
 
-    if action == "extract_fields":
-        out = {
-            "summary": task[:120],
-            "entities": [w.strip(".,!?") for w in task.split() if len(w) > 5][:5],
-            "confidence": 0.92,
-        }
-    elif action == "route_ticket":
-        priority = "high" if any(k in task.lower() for k in ("urgent", "outage", "broken")) else "normal"
-        out = {"queue": "engineering", "priority": priority, "reason": task[:100]}
-    else:
-        out = {"summary": task[:140], "mode": "synthetic_demo"}
+    if intent == "send_email":
+        recipient = str(command.get("to") or "").strip()
+        subject = str(command.get("subject") or "").strip()
+        body = str(command.get("body") or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", recipient):
+            return DispatchResult(
+                ok=False,
+                intent=intent,
+                requires_confirmation=True,
+                executed=False,
+                applescript="",
+                plan={},
+                errors=["Invalid recipient email address."],
+            )
+        script = (
+            'tell application "Mail"\n'
+            '  set newMsg to make new outgoing message with properties '
+            '{subject:"%s", content:"%s", visible:true}\n'
+            '  tell newMsg to make new to recipient at end of to recipients '
+            'with properties {address:"%s"}\n'
+            'end tell'
+            % (
+                _escape_applescript(subject),
+                _escape_applescript(body),
+                _escape_applescript(recipient),
+            )
+        )
+        # Outbound emails always require human confirmation before sending.
+        return DispatchResult(
+            ok=True,
+            intent=intent,
+            requires_confirmation=True,
+            executed=False,
+            applescript=script,
+            plan={"to": recipient, "subject": subject, "mode": "draft_visible_awaiting_approval"},
+        )
 
-    return AgentResult(
-        ok=True,
-        tool_used=action,
-        output=out,
-        budget_used=guard.used_calls,
+    if intent == "organize_folder":
+        files = command.get("files") or []
+        if not isinstance(files, list):
+            return DispatchResult(
+                ok=False,
+                intent=intent,
+                requires_confirmation=True,
+                executed=False,
+                applescript="",
+                plan={},
+                errors=["'files' must be a list of filenames."],
+            )
+        moves = plan_folder_organization(files)
+        return DispatchResult(
+            ok=True,
+            intent=intent,
+            requires_confirmation=True,
+            executed=False,
+            applescript='-- Dry-run preview generated; apply via Finder/osascript after user approval',
+            plan={"target_buckets": moves, "dry_run": dry_run},
+        )
+
+    return DispatchResult(
+        ok=False,
+        intent=intent,
+        requires_confirmation=False,
+        executed=False,
+        applescript="",
+        plan={},
+        errors=["Unsupported intent: '%s'." % intent],
     )
 
 
 def main() -> int:
-    guard = BudgetGuard(max_calls=5)
     samples = [
-        {"action": "extract_fields", "task": "Automate incoming customer onboarding webhook payloads reliably."},
-        {"action": "route_ticket", "task": "Urgent API outage affecting checkout confirmation callbacks."},
+        {"intent": "open_app", "app": "Notes"},
+        {"intent": "open_url", "url": "https://example.com/dashboard"},
+        {
+            "intent": "send_email",
+            "to": "client@example.com",
+            "subject": "Weekly Report",
+            "body": "Attached is the summary PDF.",
+        },
+        {
+            "intent": "organize_folder",
+            "files": ["invoice_2026.pdf", "budget.xlsx", "screenshot.png", "notes.txt"],
+        },
     ]
-    results = [run_agent_slice(item, guard).to_dict() for item in samples]
-    print(json.dumps({"poc": "macos-jarvis-automation", "results": results}, indent=2))
+    output = {
+        "poc": "macos-jarvis-automation",
+        "dry_run": True,
+        "side_effects_executed": 0,
+        "dispatched": [dispatch_command(cmd, dry_run=True).to_dict() for cmd in samples],
+    }
+    print(json.dumps(output, indent=2))
     return 0
 
 
